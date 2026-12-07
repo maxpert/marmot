@@ -1,6 +1,7 @@
 package transform
 
 import (
+	"strconv"
 	"strings"
 
 	"vitess.io/vitess/go/vt/sqlparser"
@@ -344,12 +345,48 @@ func (s *SQLiteSerializer) formatLimit(buf *sqlparser.TrackedBuffer, limit *sqlp
 	// Check if this is MySQL-style: LIMIT offset, count
 	// Vitess parses this as: Offset=offset, Rowcount=count
 	if limit.Offset != nil {
+		if offsetArgumentFirst(limit) {
+			// Placeholders are printed as bare ?, which SQLite binds in the order
+			// they appear, so keep the offset's placeholder first. SQLite reads
+			// LIMIT offset, count the same way as MySQL.
+			buf.Myprintf(" LIMIT %v, %v", limit.Offset, limit.Rowcount)
+			return
+		}
 		// SQLite style: LIMIT count OFFSET offset
 		buf.Myprintf(" LIMIT %v OFFSET %v", limit.Rowcount, limit.Offset)
 	} else {
 		// Simple LIMIT: LIMIT count
 		buf.Myprintf(" LIMIT %v", limit.Rowcount)
 	}
+}
+
+// offsetArgumentFirst reports whether both LIMIT values are placeholders and
+// the offset's came first in the original query, as in MySQL's LIMIT ?, ?.
+// Vitess names placeholders v1, v2, ... in the order they appear.
+func offsetArgumentFirst(limit *sqlparser.Limit) bool {
+	offset, ok := limit.Offset.(*sqlparser.Argument)
+	if !ok {
+		return false
+	}
+	rowcount, ok := limit.Rowcount.(*sqlparser.Argument)
+	if !ok {
+		return false
+	}
+	offsetPos, ok := argumentPosition(offset.Name)
+	if !ok {
+		return false
+	}
+	rowcountPos, ok := argumentPosition(rowcount.Name)
+	return ok && offsetPos < rowcountPos
+}
+
+// argumentPosition returns N for a placeholder named vN.
+func argumentPosition(name string) (int, bool) {
+	if !strings.HasPrefix(name, "v") {
+		return 0, false
+	}
+	n, err := strconv.Atoi(name[1:])
+	return n, err == nil
 }
 
 // formatStringLiteral converts MySQL string escaping to SQLite
