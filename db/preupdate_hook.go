@@ -61,6 +61,21 @@ type capturedRow struct {
 	data []byte
 }
 
+// go-sqlite3 keeps every RegisterPreUpdateHook callback in a process-global
+// handle map until the SQLiteConn is closed. Marmot opens one long-lived
+// hookDB connection per database and starts a new EphemeralHookSession on each
+// transaction, so registering a per-session callback leaks the whole session
+// (including every captured row and decoded map) forever. Register one stable
+// dispatcher per SQLiteConn instead and route it to the active session.
+var preUpdateHooks sync.Map    // *sqlite3.SQLiteConn -> struct{}
+var preUpdateSessions sync.Map // *sqlite3.SQLiteConn -> *EphemeralHookSession
+
+func dispatchPreUpdate(data sqlite3.SQLitePreUpdateData) {
+	if current, ok := preUpdateSessions.Load(data.Conn); ok {
+		current.(*EphemeralHookSession).hookCallback(data)
+	}
+}
+
 const defaultCapturedRowsBudget = 64 * 1024 * 1024
 
 // IntentEntry represents a CDC entry stored in the system database
@@ -117,18 +132,23 @@ func StartEphemeralSession(ctx context.Context, userDB *sql.DB, metaStore MetaSt
 		}
 	}
 
+	var sqliteConn *sqlite3.SQLiteConn
 	err = conn.Raw(func(driverConn interface{}) error {
-		sqliteConn, ok := driverConn.(*sqlite3.SQLiteConn)
+		sc, ok := driverConn.(*sqlite3.SQLiteConn)
 		if !ok {
 			return fmt.Errorf("unexpected driver connection type: %T", driverConn)
 		}
-		sqliteConn.RegisterPreUpdateHook(session.hookCallback)
+		sqliteConn = sc
+		if _, loaded := preUpdateHooks.LoadOrStore(sc, struct{}{}); !loaded {
+			sc.RegisterPreUpdateHook(dispatchPreUpdate)
+		}
 		return nil
 	})
 	if err != nil {
 		conn.Close()
 		return nil, err
 	}
+	preUpdateSessions.Store(sqliteConn, session)
 
 	return session, nil
 }
@@ -478,7 +498,9 @@ func (s *EphemeralHookSession) releaseConnection() {
 
 	s.conn.Raw(func(driverConn interface{}) error {
 		if sqliteConn, ok := driverConn.(*sqlite3.SQLiteConn); ok {
-			sqliteConn.RegisterPreUpdateHook(nil)
+			if current, loaded := preUpdateSessions.Load(sqliteConn); loaded && current == s {
+				preUpdateSessions.Delete(sqliteConn)
+			}
 		}
 		return nil
 	})

@@ -876,7 +876,9 @@ func (p *pinnedHookSession) CDCEntries() []common.CDCEntry {
 }
 
 func (p *pinnedHookSession) Release() error {
-	return p.session.Rollback()
+	err := p.session.Rollback()
+	p.session.cleanup()
+	return err
 }
 
 // BeginPinnedSession starts a new PinnedSession: an EphemeralHookSession on
