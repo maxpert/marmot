@@ -370,7 +370,7 @@ func (mdb *ReplicatedDatabase) RefreshReadPool() {
 
 	// Force WAL checkpoint to ensure DDL changes are written to main database file
 	// PRAGMA wal_checkpoint(TRUNCATE) checkpoints and removes the WAL file
-	if _, err := mdb.writeDB.Exec("PRAGMA wal_checkpoint(TRUNCATE)"); err != nil {
+	if err := checkpointTruncate(mdb.writeDB); err != nil {
 		log.Warn().Err(err).Msg("WAL checkpoint failed after DDL")
 	}
 
