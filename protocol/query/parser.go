@@ -354,7 +354,9 @@ func classifyStatement(ctx *QueryContext, stmt sqlparser.Statement) {
 		ctx.Output.StatementType = StatementLock
 
 	case *sqlparser.ExplainTab:
+		// DESCRIBE table, or EXPLAIN table: the same as SHOW COLUMNS FROM table
 		ctx.Output.StatementType = StatementShowColumns
+		ctx.MySQLState.TableName = parsed.Table.Name.String()
 		if parsed.Table.Qualifier.NotEmpty() {
 			ctx.Output.Database = parsed.Table.Qualifier.String()
 		}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -483,6 +484,35 @@ func TestHandler_ShowColumns(t *testing.T) {
 	// Should have 3 columns: id, name, email
 	if len(result.Rows) != 3 {
 		t.Errorf("Expected 3 columns, got %d", len(result.Rows))
+	}
+}
+
+// TestHandler_Describe checks that DESCRIBE and its synonyms list the same
+// columns as SHOW COLUMNS
+func TestHandler_Describe(t *testing.T) {
+	handler, _, cleanup := testHandler(t)
+	defer cleanup()
+
+	session := &protocol.ConnectionSession{
+		ConnID:               1,
+		CurrentDatabase:      "testdb",
+		TranspilationEnabled: true,
+	}
+
+	want, err := handler.HandleQuery(session, "SHOW COLUMNS FROM users", nil)
+	if err != nil {
+		t.Fatalf("SHOW COLUMNS failed: %v", err)
+	}
+
+	for _, sql := range []string{"DESCRIBE users", "DESC users", "EXPLAIN users", "DESCRIBE testdb.users"} {
+		got, err := handler.HandleQuery(session, sql, nil)
+		if err != nil {
+			t.Errorf("%s failed: %v", sql, err)
+			continue
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%s = %+v, want %+v", sql, got, want)
+		}
 	}
 }
 
