@@ -1696,6 +1696,11 @@ func (dm *DatabaseManager) TakeSnapshot() ([]SnapshotInfo, uint64, error) {
 		}
 
 		snapshot, err := dm.describeDatabaseFile(name, db)
+		if errors.Is(err, ErrCheckpointIncomplete) {
+			// The transaction ID below covers this database, so leaving it
+			// out would hide the missing rows from the receiver.
+			return nil, 0, err
+		}
 		if err != nil {
 			log.Warn().Err(err).Str("database", name).Msg("Failed to describe database for snapshot")
 			continue
@@ -1763,10 +1768,31 @@ func (dm *DatabaseManager) describeDatabaseFile(name string, db *ReplicatedDatab
 	}, nil
 }
 
+// ErrCheckpointIncomplete means a reader or writer kept a checkpoint from
+// moving every committed WAL frame into the main database file, so a copy of
+// that file alone would miss committed rows.
+var ErrCheckpointIncomplete = errors.New("WAL checkpoint incomplete")
+
 // checkpointDatabase forces a WAL checkpoint to ensure data is in the main database file
 func (dm *DatabaseManager) checkpointDatabase(db *ReplicatedDatabase) error {
-	_, err := db.GetDB().Exec("PRAGMA wal_checkpoint(TRUNCATE)")
-	return err
+	return checkpointTruncate(db.GetDB())
+}
+
+// checkpointTruncate runs PRAGMA wal_checkpoint(TRUNCATE). The pragma reports a
+// blocked checkpoint in its busy column, not as an error. Busy with every frame
+// checkpointed only means that the WAL file could not be truncated: the main
+// file is complete, so that is not a failure.
+func checkpointTruncate(db *sql.DB) error {
+	var busy, logFrames, checkpointedFrames int
+	err := db.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointedFrames)
+	if err != nil {
+		return err
+	}
+	if busy != 0 && (logFrames < 0 || checkpointedFrames < logFrames) {
+		return fmt.Errorf("%w: database is busy, %d of %d frames checkpointed",
+			ErrCheckpointIncomplete, checkpointedFrames, logFrames)
+	}
+	return nil
 }
 
 // TakeSnapshotToDir creates an atomic snapshot copy in the specified directory.
@@ -1837,7 +1863,12 @@ func (dm *DatabaseManager) TakeSnapshotToDir(targetDir string) ([]SnapshotInfo, 
 			continue
 		}
 
-		if err := dm.checkpointDatabase(db); err != nil {
+		err := dm.checkpointDatabase(db)
+		if errors.Is(err, ErrCheckpointIncomplete) {
+			// As in TakeSnapshot: refuse rather than leave the database out.
+			return nil, 0, fmt.Errorf("failed to checkpoint database %s: %w", name, err)
+		}
+		if err != nil {
 			log.Warn().Err(err).Str("database", name).Msg("Failed to checkpoint database")
 			continue
 		}
