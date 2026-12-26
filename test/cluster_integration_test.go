@@ -66,8 +66,8 @@ func TestClusterLoadDataLocalReplication(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LOAD DATA LOCAL INFILE: %v", err)
 	}
-	if n, err := res.RowsAffected(); err != nil || n <= 0 {
-		t.Fatalf("LOAD DATA reported %d rows affected (err=%v), want some", n, err)
+	if n, err := res.RowsAffected(); err != nil || n != 5 {
+		t.Fatalf("LOAD DATA reported %d rows affected (err=%v), want 5", n, err)
 	}
 	want := []string{"1|alice|100", "2|bob|200", "3|charlie|300", "4|dana|400", "5|eve|500"}
 	c.waitRows("marmot", "SELECT id, name, score FROM bulk_users ORDER BY id", want, 1, 2, 3)

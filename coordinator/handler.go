@@ -614,9 +614,29 @@ func (h *CoordinatorHandler) HandleLoadData(session *protocol.ConnectionSession,
 
 	consistency, _ := protocol.ParseConsistencyLevel(cfg.Config.Replication.DefaultWriteConsist)
 	if session.InTransaction() {
-		return h.bufferStatement(session, stmt)
+		rows, err := loadDataRowCount(stmt)
+		if err != nil {
+			return nil, err
+		}
+		rs, err := h.bufferStatement(session, stmt)
+		if err != nil {
+			return nil, err
+		}
+		rs.RowsAffected = rows
+		return rs, nil
 	}
 	return h.handleMutation(stmt, nil, consistency)
+}
+
+// loadDataRowCount is the number of rows a LOAD DATA statement inserts. Every
+// node applies the payload as plain INSERTs in one transaction, so either all
+// of its rows are written or the statement fails.
+func loadDataRowCount(stmt protocol.Statement) (int64, error) {
+	parsed, err := protocol.ParseLoadDataRows(stmt.SQL, stmt.LoadDataPayload)
+	if err != nil {
+		return 0, err
+	}
+	return int64(len(parsed.Rows)), nil
 }
 
 // loadNarrowData runs a LOAD DATA into a narrow table in database as INSERTs
@@ -750,6 +770,15 @@ func (h *CoordinatorHandler) handleMutation(stmt protocol.Statement, params []in
 	// This captures CDC data for intent-based conflict detection via write intents
 	var pendingExec PendingExecution
 	var rowsAffected int64 = 1
+	if stmt.Type == protocol.StatementLoadData {
+		// Replicated as one statement, so no hook counts its rows.
+		var err error
+		if rowsAffected, err = loadDataRowCount(stmt); err != nil {
+			telemetry.QueriesTotal.With("dml", "failed").Inc()
+			telemetry.QueryDurationSeconds.With("dml").Observe(time.Since(queryStart).Seconds())
+			return nil, err
+		}
+	}
 
 	// cancelHookCtx is called after pendingExec.Commit/Rollback to release the context
 	// CRITICAL: Do NOT call cancel() before Commit/Rollback - Go's database/sql.Tx
