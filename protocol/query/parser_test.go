@@ -477,6 +477,19 @@ func TestExplainTableStatement(t *testing.T) {
 			wantType:      StatementShowColumns,
 			wantTableName: "products",
 		},
+		{
+			name:          "DESCRIBE users",
+			sql:           "DESCRIBE users",
+			wantType:      StatementShowColumns,
+			wantTableName: "users",
+		},
+		{
+			name:          "DESC mydb.users",
+			sql:           "DESC mydb.users",
+			wantType:      StatementShowColumns,
+			wantTableName: "users",
+			wantDatabase:  "mydb",
+		},
 	}
 
 	for _, tt := range tests {
@@ -498,6 +511,9 @@ func TestExplainTableStatement(t *testing.T) {
 			}
 			if ctx.Output.Database != tt.wantDatabase {
 				t.Errorf("Database = %q, want %q", ctx.Output.Database, tt.wantDatabase)
+			}
+			if ctx.MySQLState.TableName != tt.wantTableName {
+				t.Errorf("TableName = %q, want %q", ctx.MySQLState.TableName, tt.wantTableName)
 			}
 		})
 	}
