@@ -1,6 +1,7 @@
 package cfg
 
 import (
+	"flag"
 	"os"
 	"path/filepath"
 	"strings"
@@ -500,6 +501,31 @@ func TestIsReplicaMode(t *testing.T) {
 	}
 	if !IsReplicaMode() {
 		t.Error("Expected IsReplicaMode()=true when enabled")
+	}
+}
+
+func TestLoadLogFileFlag(t *testing.T) {
+	original := Config
+	defer func() { Config = original }()
+	Config = &Configuration{NodeID: 1, DataDir: t.TempDir()}
+	Config.Logging.File = "config.log"
+
+	if err := Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if Config.Logging.File != "config.log" {
+		t.Fatal("missing -log-file should preserve the configured path")
+	}
+
+	if err := flag.Set("log-file", "cli.log"); err != nil {
+		t.Fatal(err)
+	}
+	defer flag.Set("log-file", "")
+	if err := Load(""); err != nil {
+		t.Fatal(err)
+	}
+	if Config.Logging.File != "cli.log" {
+		t.Errorf("log file = %q, want cli.log", Config.Logging.File)
 	}
 }
 
