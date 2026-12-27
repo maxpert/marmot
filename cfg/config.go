@@ -296,6 +296,7 @@ type Configuration struct {
 var (
 	ConfigPathFlag  = flag.String("config", "config.toml", "Path to configuration file")
 	DataDirFlag     = flag.String("data-dir", "", "Data directory (overrides config)")
+	LogFileFlag     = flag.String("log-file", "", "Log file path (overrides config)")
 	NodeIDFlag      = flag.Uint64("node-id", 0, "Node ID (overrides config, 0=auto)")
 	GRPCPortFlag    = flag.Int("grpc-port", 0, "gRPC port (overrides config)")
 	MySQLPortFlag   = flag.Int("mysql-port", 0, "MySQL port (overrides config)")
@@ -461,6 +462,9 @@ func Load(configPath string) error {
 	// Apply CLI overrides
 	if *DataDirFlag != "" {
 		Config.DataDir = *DataDirFlag
+	}
+	if *LogFileFlag != "" {
+		Config.Logging.File = *LogFileFlag
 	}
 	if *NodeIDFlag != 0 {
 		Config.NodeID = *NodeIDFlag
